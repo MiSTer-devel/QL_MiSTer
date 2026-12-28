@@ -29,3 +29,25 @@ When an image is mounted from the primary SD the secondary SD slot remains avail
 
 ## MDV images
 Files can be loaded from microdrive images stored in MDV files in QLAY format. These files must be exactly 174930 bytes in size. Examples can be found in http://web.inter.nl.net/hcc/A.Jaw.Venema/psion.zip as well as in the [releases](https://github.com/MiSTer-devel/QL_MiSTer/tree/master/releases) directory.
+
+## Expansion cards
+The cards need their ROMs, which are not included. Copy them to the QL folder with these names, or load them from the OSD. They are not available with 4096k of RAM, where the Gold Card is used.
+
+| File | Card | ROM |
+|---|---|---|
+| boot1.rom | Trump Card | `tc219_bin`, from `tc219.zip` in the [ROM page of Dilwyn Jones](https://www.sinclairql.net/djw/qlrom/index.html) |
+| boot3.rom | QSound | `Qsound_V1.94.rom`, from the [QSound clone of Álvaro Alea](https://github.com/alvaroalea/QL_QsoundQprint_clone/tree/main/ROM) |
+
+### Trump Card
+* Three 720K floppy drives that can be read, written and formatted. The images have no header (IMG, FLP, DSK), 737280 bytes. `boot1.vhd`, `boot2.vhd` and `boot3.vhd` are mounted automatically.
+* `DIR flp1_` shows the files of a disk. With a disk in FLP1 at the start, the card calls the drives `mdv1_`, `mdv2_`...; `FLP_USE flp` changes the names back.
+* The card always brings its RAM: 128k becomes 896k. Turn it off in the OSD for software that needs an unexpanded QL.
+
+### QSound
+* AY-3-8910 at $C0000, with `BELL`, `EXPLODE`, `SHOOT` and `PLAY` in BASIC. The RAM ends there: 640k with the Trump Card.
+* For demos made for an unexpanded QL: JS ROM, 128k of RAM and the Trump Card off.
+
+### OS Card
+* 1k of RAM over the vectors of the ROM, for the [CP/M-68K of Álvaro Alea](https://github.com/alvaroalea/QL_CPM68K). Use it with 896k of RAM and the QSound off, and leave it off for everything else.
+
+Changes of the cards work from the next reset. They come from the [core for the MiST family](https://github.com/rwmist-devel/QL_MiST) by Shaeon (Carlos Palmero), who added them with the help of Claude (Anthropic). The Trump Card follows its emulation by Álvaro Alea in [sQLux](https://github.com/alvaroalea/sQLux), and the AY is [JT49](https://github.com/jotego/jt49) by Jose Tejada.

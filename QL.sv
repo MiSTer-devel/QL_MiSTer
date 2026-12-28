@@ -31,7 +31,7 @@ assign USER_OUT = '1;
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = 0;
 
-assign LED_USER  = mdv_led | ioctl_download | sd_act;
+assign LED_USER  = mdv_led | ioctl_download | sd_act | fdc_led;
 assign LED_DISK  = {1'b1, status[0]};
 assign LED_POWER = 0;
 assign BUTTONS   = 0;
@@ -58,11 +58,16 @@ video_freak video_freak
 parameter CONF_STR = {
 	"QL;;",
 	"SC0,WIN,Mount HD image;",	
+	"S1,IMGFLPDSK,Mount FLP1;",
+	"S2,IMGFLPDSK,Mount FLP2;",
+	"S3,IMGFLPDSK,Mount FLP3;",
 	"-;",
 	"F2,MDV,Load MDV image;",
 	"O2,MDV direction,normal,reverse;",
 	"-;",
 	"F4,ROM,Load OS;",
+	"F5,ROM,Load Trump Card ROM;",
+	"F6,ROM,Load QSound ROM;",
 	"-;",
 	"O3,Video mode,PAL,NTSC;",
 	"OBC,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
@@ -71,12 +76,21 @@ parameter CONF_STR = {
 	"-;",
 	"O78,CPU speed,QL,16 Mhz,24 Mhz,Full;",
 	"O45,RAM,128k,640k,896k,4096k;",
+	"P1,Expansion cards;",
+	"P1OF,Trump Card,On,Off;",
+	"P1OG,OS Card (CP/M),Off,On;",
+	"P1OH,QSound,On,Off;",
+	"P1OI,QSound clock,750 kHz,2 MHz;",
+	"P1OJK,QSound stereo,Mono,ABC,ACB;",
+	"P1OL,Protect floppies,Off,On;",
 	"R0,Reset & unload MDV;",
 	"V,v",`BUILD_DATE
 };
 
 parameter MDV_IOCTL_INDEX = 8'd2;
 parameter ROM_IOCTL_INDEX = 8'd4;
+parameter TC_IOCTL_INDEX  = 8'd5;
+parameter QS_IOCTL_INDEX  = 8'd6;
 
 wire mdv_reverse = status[2];
 wire ntsc_mode = status[3];
@@ -88,7 +102,24 @@ wire gc_en = ram_cfg == 2'b11;
 wire [1:0] ar = status[12:11];
 
 reg [1:0] ram_cfg;			// 00 = 128k, 01 = 640k, 10 = 896k, 11 = 4096k
-always @(posedge clk_sys) if (reset) ram_cfg <= status[5:4];
+
+reg tc_loaded = 0, qs_loaded = 0;
+wire no_gc = ~&status[5:4];
+wire tc_on = tc_loaded && !status[15] && no_gc;
+wire qs_on = qs_loaded && !status[17] && no_gc;
+reg tc_en, qs_en, os_en;
+always @(posedge clk_sys) if (reset)
+begin
+	tc_en <= tc_on;
+	qs_en <= qs_on;
+	os_en <= status[16] && no_gc;
+
+	ram_cfg <= !no_gc?                        2'b11:
+	           (status[5:4] == 0 && !tc_on)?  2'b00:
+	           qs_on?                         2'b01:
+	           (status[5:4] == 0)?            2'b10:
+	                                          status[5:4];
+end
 
 
 /////////////////  CLOCKS  ////////////////////////
@@ -197,6 +228,7 @@ wire ram_delay_dtack;
 
 ql_timing ql_timing(
 	.*,
+	.cpu_rom(cpu_rom || (tc_en && !cpu_bram && !ql_io)),
 	.enable(ql_mode)
 );
 
@@ -224,6 +256,10 @@ wire [15:0] sd_buff_din;
 wire        sd_buff_wr;
 wire        img_mounted;
 wire        img_readonly;
+wire  [2:0] fdc_mounted;
+wire [31:0] fdc_lba;
+wire  [2:0] fdc_rd, fdc_wr, fdc_ack;
+wire [15:0] fdc_buff_din;
 wire [63:0] img_size;
 
 wire [24:0] ps2_mouse;
@@ -233,7 +269,7 @@ wire [32:0] TIMESTAMP;
 wire        forced_scandoubler;
 wire [21:0] gamma_bus;
 
-hps_io #(.CONF_STR(CONF_STR), .WIDE(1)) hps_io
+hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(4)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
@@ -252,15 +288,15 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1)) hps_io
 	.ioctl_dout(ioctl_data),
 	.ioctl_wait(ioctl_wait),
 
-	.sd_lba('{sd_lba}),
-	.sd_rd(sd_rd),
-	.sd_wr(sd_wr),
-	.sd_ack(sd_ack),
+	.sd_lba('{sd_lba, fdc_lba, fdc_lba, fdc_lba}),
+	.sd_rd({fdc_rd, sd_rd}),
+	.sd_wr({fdc_wr, sd_wr}),
+	.sd_ack({fdc_ack, sd_ack}),
 	.sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout),
-	.sd_buff_din('{sd_buff_din}),
+	.sd_buff_din('{sd_buff_din, fdc_buff_din, fdc_buff_din, fdc_buff_din}),
 	.sd_buff_wr(sd_buff_wr),
-	.img_mounted(img_mounted),
+	.img_mounted({fdc_mounted, img_mounted}),
 	.img_readonly(img_readonly),
 	.img_size(img_size),
 	
@@ -352,7 +388,7 @@ end
 reg [11:0] reset_cnt;
 wire reset = (reset_cnt != 0);
 always @(posedge clk_sys) begin
-	if(RESET || buttons[1] || osd_reset || !pll_locked || rom_download)
+	if(RESET || buttons[1] || osd_reset || !pll_locked || rom_download || card_download)
 		reset_cnt <= 12'hfff;
 	else if(ce_bus_p && reset_cnt != 0)
 		reset_cnt <= reset_cnt - 1'd1;
@@ -362,8 +398,8 @@ end
 
 wire [23:0] sdram_addr = { 3'b000, cpu_addr[21:1]};
 wire [15:0] sdram_din  = cpu_dout;
-wire        sdram_wr   = cpu_as && !cpu_rw && (cpu_ram || rom_shadow_write);
-wire        sdram_oe   = cpu_rd && (cpu_ram || rom_shadow_read);
+wire        sdram_wr   = cpu_as && !cpu_rw && (cpu_ram || rom_shadow_write || os_low);
+wire        sdram_oe   = cpu_rd && (cpu_ram || rom_shadow_read || (os_low && os_latch));
 wire			sdram_uds  = cpu_uds;
 wire			sdram_lds  = cpu_lds;
 wire [15:0] sdram_dout;
@@ -429,6 +465,158 @@ dpram #(15) ql_rom
 	.q				( ql_rom_dout			)
 );
 
+
+
+wire tc_index = (ioctl_index == TC_IOCTL_INDEX) || (ioctl_index == 8'h40);
+wire qs_index = (ioctl_index == QS_IOCTL_INDEX) || (ioctl_index == 8'hC0);
+wire card_download = ioctl_download && (tc_index || qs_index);
+always @(posedge clk_sys)
+begin
+	if (ioctl_wr && tc_index) tc_loaded <= 1;
+	if (ioctl_wr && qs_index) qs_loaded <= 1;
+end
+
+wire [15:0] tc_rom_dout;
+dpram #(14) tc_rom
+(
+	.wrclock		( clk_sys				),
+	.wraddress	( ioctl_addr[14:1] 	),
+	.wren			( ioctl_wr && tc_index && !ioctl_addr[24:15] ),
+	.byteena_a	( 2'b11					),
+	.data			( ioctl_dout			),
+
+	.rdclock		( clk_sys				),
+	.rdaddress	( cpu_addr[14:1]		),
+	.q				( tc_rom_dout			)
+);
+
+wire [15:0] qs_rom_dout;
+dpram #(12) qs_rom
+(
+	.wrclock		( clk_sys				),
+	.wraddress	( ioctl_addr[12:1] 	),
+	.wren			( ioctl_wr && qs_index && !ioctl_addr[24:13] ),
+	.byteena_a	( 2'b11					),
+	.data			( ioctl_dout			),
+
+	.rdclock		( clk_sys				),
+	.rdaddress	( cpu_addr[12:1]		),
+	.q				( qs_rom_dout			)
+);
+
+reg card_rd, card_wr, card_act;
+reg [1:0] card_ds;
+reg [1:0] card_dly;
+always @(posedge clk_sys)
+begin
+	card_rd  <= cpu_rd;
+	card_wr  <= cpu_wr;
+	card_ds  <= {cpu_uds, cpu_lds};
+	card_act <= card_rd || card_wr;
+	card_dly <= cpu_io? {card_dly[0], card_act}: 2'b00;
+end
+wire card_stb    = (card_rd || card_wr) && !card_act;
+wire card_rd_stb = card_stb && card_rd;
+wire card_wr_stb = card_stb && card_wr;
+wire card_io     = tc_io || qs_io;
+wire card_dtack  = card_dly[1];
+
+wire tc_space = cpu_addr[23:15] == 9'h002;
+wire tc_rom_sel = tc_en && tc_space;
+wire tc_window  = tc_en && !tc_p13 && cpu_addr[23:15] == 9'h018;
+wire tc_io      = tc_en && cpu_addr[23:14] == 10'h007;
+reg  tc_p13, tc_p16;
+always @(posedge clk_sys)
+begin
+	if (reset)
+	begin
+		tc_p13 <= 1;
+		tc_p16 <= 1;
+	end
+	else if (card_stb && tc_en)
+	begin
+		if (tc_space)
+		begin
+			tc_p13 <= 1;
+			if (!cpu_addr[14]) tc_p16 <= 0;
+		end
+		else if (cpu_ext_rom && tc_p16) tc_p13 <= 0;
+	end
+end
+
+reg [2:0] flp_ro;
+always @(posedge clk_sys)
+begin
+	if (fdc_mounted[0]) flp_ro[0] <= img_readonly;
+	if (fdc_mounted[1]) flp_ro[1] <= img_readonly;
+	if (fdc_mounted[2]) flp_ro[2] <= img_readonly;
+end
+
+wire [15:0] fdc_dout;
+wire fdc_led;
+trump_fdc #(.CLK_MHZ(84), .WIDE(1)) trump_fdc
+(
+	.clk          ( clk_sys             ),
+	.reset        ( reset               ),
+	.sel_fdc      ( tc_io && !cpu_addr[13] ),
+	.sel_ctl      ( tc_io &&  cpu_addr[13] ),
+	.rd_stb       ( card_rd_stb         ),
+	.wr_stb       ( card_wr_stb         ),
+	.a1           ( cpu_addr[1]         ),
+	.uds          ( card_ds[1]          ),
+	.lds          ( card_ds[0]          ),
+	.din          ( cpu_dout            ),
+	.dout         ( fdc_dout            ),
+	.img_mounted  ( fdc_mounted         ),
+	.img_size     ( img_size            ),
+	.wprot        ( flp_ro | {3{status[21]}} ),
+	.sd_lba       ( fdc_lba             ),
+	.sd_rd        ( fdc_rd              ),
+	.sd_wr        ( fdc_wr              ),
+	.sd_ack       ( |fdc_ack            ),
+	.sd_buff_addr ( sd_buff_addr        ),
+	.sd_buff_dout ( sd_buff_dout        ),
+	.sd_buff_din  ( fdc_buff_din        ),
+	.sd_buff_wr   ( sd_buff_wr          ),
+	.led          ( fdc_led             )
+);
+
+reg  qs_c8;
+always @(posedge clk_sys)
+begin
+	if (reset) qs_c8 <= 0;
+	else if (card_rd_stb && tc_window) qs_c8 <= 1;
+end
+wire qs_sel     = qs_en && (cpu_addr[23:14] == 10'h030 || (qs_c8 && cpu_addr[23:14] == 10'h032));
+wire qs_rom_sel = qs_sel && !cpu_addr[13] && !tc_window;
+wire qs_io      = qs_sel &&  cpu_addr[13];
+
+wire [15:0] qs_dout;
+wire  [7:0] ay_a, ay_b, ay_c;
+qsound qsound
+(
+	.clk       ( clk_sys       ),
+	.reset     ( reset         ),
+	.opt_2mhz  ( status[18]    ),
+	.wr_stb    ( card_wr_stb   ),
+	.sel       ( qs_io         ),
+	.a12       ( cpu_addr[12]  ),
+	.a1        ( cpu_addr[1]   ),
+	.ds        ( card_ds       ),
+	.din       ( cpu_dout      ),
+	.dout      ( qs_dout       ),
+	.ch_a      ( ay_a          ),
+	.ch_b      ( ay_b          ),
+	.ch_c      ( ay_c          )
+);
+
+wire os_low = os_en && cpu_addr[23:10] == 0;
+reg  os_latch;
+always @(posedge clk_sys)
+begin
+	if (reset) os_latch <= 0;
+	else if (card_wr_stb && os_low && card_ds[1] && cpu_addr[9:1] == 9'h1ff) os_latch <= ~os_latch;
+end
 
 ///////////  MisterGoldCard boot ROM  /////////////
 
@@ -534,8 +722,20 @@ wire [15:0] zx8302_dout;
 wire mdv_download = (ioctl_index == MDV_IOCTL_INDEX) && ioctl_download;
 
 wire audio;
-assign AUDIO_L = {15{audio}};
-assign AUDIO_R = {15{audio}};
+reg [9:0]  ay_l, ay_r;
+reg [15:0] snd_l, snd_r;
+always @(posedge clk_sys)
+begin
+	case (status[20:19])
+		1:       begin ay_l <= {1'b0, ay_a, 1'b0} + ay_b; ay_r <= {1'b0, ay_c, 1'b0} + ay_b; end
+		2:       begin ay_l <= {1'b0, ay_a, 1'b0} + ay_c; ay_r <= {1'b0, ay_b, 1'b0} + ay_c; end
+		default: begin ay_l <= {2'b00, ay_a} + ay_b + ay_c; ay_r <= {2'b00, ay_a} + ay_b + ay_c; end
+	endcase
+	snd_l <= qs_en? {1'b0, ay_l, 5'd0} + {2'b00, audio, 13'd0}: {1'b0, {15{audio}}};
+	snd_r <= qs_en? {1'b0, ay_r, 5'd0} + {2'b00, audio, 13'd0}: {1'b0, {15{audio}}};
+end
+assign AUDIO_L = snd_l;
+assign AUDIO_R = snd_r;
 assign AUDIO_S = 0;
 assign AUDIO_MIX = 0;
 
@@ -614,8 +814,8 @@ wire ram_768 = ram_cfg == 2'b10;
 wire ram_4k  = &ram_cfg;
 
 wire [23:0] cpu_addr_mask =
-	ram_128? 			  24'h03FFFF:		// Wrap address space at 256kb (128KB RAM)
-	ram_512 || ram_768? 24'h0FFFFF:		// Wrap address space at 1MB (640 + 896KB RAM)
+	ram_128 && !qs_en?  24'h03FFFF:		// Wrap address space at 256kb (128KB RAM)
+	!ram_4k?             24'h0FFFFF:		// Wrap address space at 1MB (640 + 896KB RAM)
 							  24'h7FFFFF;		// Wrap address space at 8MB (4MB RAM + extended I/O space)
 
 // Address decoding
@@ -628,7 +828,7 @@ wire cpu_ram512 = ram_512 && !cpu_addr[23:20] && ^cpu_addr[19:18];		// ExtRAM 51
 wire cpu_ram768 = ram_768 && !cpu_addr[23:20] && |cpu_addr[19:18];		// ExtRAM 768k		$40000-$fffff
 wire cpu_ram4k  = ram_4k  && !cpu_addr[23:22] && |cpu_addr[21:18];		// ExtRAM 4096k	$40000-$3fffff
 wire cpu_xram = cpu_ram512 || cpu_ram768 || cpu_ram4k;						// ExtRAM 512k/768k/4096k
-wire cpu_ram  = (cpu_bram || cpu_xram || gc_ram1 || gc_ram2);				// any RAM
+wire cpu_ram  = (cpu_bram || cpu_xram || gc_ram1 || gc_ram2) && !tc_window;	// any RAM
 wire cpu_rom  = cpu_addr[23:16] == 8'h00;	 										// 64k     ROM $0000-$ffff
 wire cpu_ext_rom = {cpu_addr[23:14], 2'b00} == 12'h00C;						// 16k ext ROM $c000-$ffff
 wire cpu_os_rom  = cpu_rom && !cpu_ext_rom;										// 48k OS  ROM $0000-$bfff
@@ -669,6 +869,11 @@ wire [15:0] gc_dout =
 	
 // QL mode data bus
 wire [15:0] ql_dout =
+	tc_io? fdc_dout:
+	tc_rom_sel || tc_window? tc_rom_dout:
+	qs_io && !tc_window? qs_dout:
+	qs_rom_sel? qs_rom_dout:
+	os_low && os_latch? sdram_dout:
 	qlsd_rd? {qlsd_dout, qlsd_dout}:    			// 00fee4        : QL-SD maps into rom area
 	cpu_rom? ql_rom_dout:								// 000000..00ffff: OS ROM + EXT ROM
 	cpu_ram? sdram_dout:
@@ -684,7 +889,9 @@ wire [15:0] cpu_din =
 wire cpu_dtack =
 	qlsd_sel? qlsd_dtack:
 	rom_shadow_read || rom_shadow_write? sdram_dtack:
+	os_low && (!cpu_rw || os_latch)? sdram_dtack && !ram_delay_dtack:
 	cpu_ram? sdram_dtack && !ram_delay_dtack:
+	card_io? card_dtack && !ram_delay_dtack:
 	!ram_delay_dtack;
 
 // Debugging only

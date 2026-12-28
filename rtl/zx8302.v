@@ -91,8 +91,9 @@ reg [7:0] mctrl;
 
 always @(posedge clk) begin
 	if (reset) begin
-		comdata_reg <= 4'b0000;
-		ipc_busy <= 2'b11;
+		comdata_reg <= 4'b1111;
+		ipc_busy <= 2'b00;
+		comdata_to_cpu <= 1'b1;
 	end
 	else if(cen) begin
 		irq_ack <= 5'd0;
@@ -202,7 +203,7 @@ ipc ipc (
 // -------------------------------------- IRQs -------------------------------------
 // ---------------------------------------------------------------------------------
 
-wire [7:0] irq_pending = {1'b0, (mdv_sel == 0), rtc[0], xint_irq, vsync_irq, 1'b0, 1'b0, gap_irq };
+wire [7:0] irq_pending = {1'b0, (mdv_sel == 0), divClk[1], xint_irq, vsync_irq, 1'b0, 1'b0, gap_irq };
 reg [2:0] irq_mask;
 reg [4:0] irq_ack;
 

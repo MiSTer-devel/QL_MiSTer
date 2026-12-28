@@ -12,5 +12,13 @@ set_global_assignment -name VERILOG_FILE rtl/mdv.v
 set_global_assignment -name VERILOG_FILE rtl/zx8301.v
 set_global_assignment -name VERILOG_FILE rtl/zx8302.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ql_timing.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/trump_fdc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/qsound.sv
+set_global_assignment -name VERILOG_FILE rtl/jt49/jt49.v
+set_global_assignment -name VERILOG_FILE rtl/jt49/jt49_cen.v
+set_global_assignment -name VERILOG_FILE rtl/jt49/jt49_div.v
+set_global_assignment -name VERILOG_FILE rtl/jt49/jt49_eg.v
+set_global_assignment -name VERILOG_FILE rtl/jt49/jt49_exp.v
+set_global_assignment -name VERILOG_FILE rtl/jt49/jt49_noise.v
 set_global_assignment -name SDC_FILE QL.sdc
 set_global_assignment -name SYSTEMVERILOG_FILE QL.sv
